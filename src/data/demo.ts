@@ -31,7 +31,7 @@ export type CenterView = {
   palette: [string, string];
   openingHours: DayHours[];
   services: { id: string; category: string; name: string; durationMin: number; priceMillimes: number; popular?: boolean }[];
-  team: { id: string; name: string; title: string }[];
+  team: { id: string; name: string; title: string; avatarUrl?: string }[];
   reviews: { author: string; rating: number; comment: string; date: string; service: string }[];
   promo?: { title: string; discountPercent: number; until: string };
   theme: Theme;

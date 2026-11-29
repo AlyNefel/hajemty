@@ -7,6 +7,9 @@ const nextConfig: NextConfig = {
     return [{ source: "/design", destination: "/design/index.html", permanent: false }];
   },
   images: {
+    // Cloudinary resizes and converts its own images (src/lib/image-loader.ts).
+    loader: "custom",
+    loaderFile: "./src/lib/image-loader.ts",
     remotePatterns: [
       { protocol: "https", hostname: "res.cloudinary.com" },
       { protocol: "https", hostname: "images.unsplash.com" },

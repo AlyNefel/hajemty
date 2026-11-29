@@ -38,6 +38,8 @@ export type DashStaff = {
   serviceIds: string[];
   workingHours: DayHours[];
   isBookable: boolean;
+  /** Portrait (Cloudinary), shown on the public team section. */
+  avatarUrl?: string;
 };
 
 export type DashBooking = {
@@ -77,7 +79,8 @@ export type ReviewView = {
 /** A hosted image (Cloudinary in production). */
 export type Photo = { url: string; alt?: string; publicId?: string; w?: number; h?: number };
 /** Cover + gallery shown on the public page, cards and share previews. */
-export type CenterPhotos = { cover?: Photo; gallery: Photo[] };
+/** Logo (round avatar on the wall and comments), cover (page hero, cards, share image), gallery. */
+export type CenterPhotos = { logo?: Photo; cover?: Photo; gallery: Photo[] };
 export const GALLERY_MAX = 12;
 
 /** Editable center profile & booking rules (dashboard → Paramètres). */

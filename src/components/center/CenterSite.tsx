@@ -55,6 +55,11 @@ export function CenterSite({ c, reviews, postCount = 0 }: Props & { reviews?: Ce
         </div>
         <div className="container-lux relative -mt-28 pb-6 md:-mt-36">
           <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[var(--c-primary)]">{c.categories.map((k) => CATEGORIES.find((x) => x.key === k)?.fr).join(" · ")}</p>
+          {c.photos?.logo && (
+            <span className="relative mb-4 block size-20 overflow-hidden rounded-full border-4 border-[var(--c-bg)] shadow-xl md:size-24">
+              <Image src={c.photos.logo.url} alt={`Logo ${c.name}`} fill sizes="96px" className="object-cover" priority />
+            </span>
+          )}
           <h1 className="site-display mt-2 flex items-center gap-3 text-[clamp(2.5rem,7vw,5rem)] font-semibold leading-none">
             {c.name}{c.verified && <BadgeCheck className="size-7 shrink-0 text-[var(--c-primary)]" aria-label="Établissement vérifié" />}
           </h1>
@@ -77,7 +82,7 @@ export function CenterSite({ c, reviews, postCount = 0 }: Props & { reviews?: Ce
         <main className="min-w-0">
           <CenterTabs
             postCount={postCount}
-            center={{ slug: c.slug, name: c.name, verified: c.verified, palette: c.palette, avatarUrl: c.photos?.cover?.url }}
+            center={{ slug: c.slug, name: c.name, verified: c.verified, palette: c.palette, avatarUrl: c.photos?.logo?.url ?? c.photos?.cover?.url }}
             profile={
               <div className="space-y-14">
                 {theme.sections.filter((s) => s.visible).map((s, i) => {
@@ -135,7 +140,13 @@ function Team({ c }: Props) {
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
         {c.team.map((t) => (
           <div key={t.id} className="site-card p-5 text-center">
-            <div className="mx-auto grid size-16 place-items-center rounded-full bg-[var(--c-primary)] text-2xl font-semibold text-[var(--c-bg)] site-display">{t.name[0]}</div>
+            {t.avatarUrl ? (
+              <span className="relative mx-auto block size-16 overflow-hidden rounded-full ring-2 ring-[var(--c-primary)]/50">
+                <Image src={t.avatarUrl} alt={`${t.name}, ${t.title}`} fill sizes="64px" className="object-cover" />
+              </span>
+            ) : (
+              <div className="mx-auto grid size-16 place-items-center rounded-full bg-[var(--c-primary)] text-2xl font-semibold text-[var(--c-bg)] site-display">{t.name[0]}</div>
+            )}
             <p className="mt-3 font-semibold">{t.name}</p>
             <p className="text-sm text-[var(--c-muted)]">{t.title}</p>
           </div>

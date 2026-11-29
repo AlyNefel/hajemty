@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import { useRef, useState, useTransition } from "react";
-import { ImagePlus, Loader2, Star, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, ImagePlus, Loader2, Star, Trash2 } from "lucide-react";
 import { savePhotosAction } from "@/lib/dashboard/actions";
 import { UPLOAD_ACCEPT as ACCEPT, UPLOAD_MAX_MB as MAX_MB, uploadPhoto } from "./upload";
 import { GALLERY_MAX, type CenterPhotos, type Photo } from "@/lib/dashboard/types";
@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 
 /**
- * Cover + gallery editor. Files go from the browser straight to Cloudinary with a signature issued
+ * Logo + cover + gallery editor. Files go from the browser straight to Cloudinary with a signature issued
  * by the server (photoUploadTicketAction), then the resulting URLs are saved on the center.
  */
 export function PhotosManager({ slug, name, initial, uploadsEnabled }: { slug: string; name: string; initial: CenterPhotos; uploadsEnabled: boolean }) {
@@ -21,6 +21,7 @@ export function PhotosManager({ slug, name, initial, uploadsEnabled }: { slug: s
   const [error, setError] = useState<string | null>(null);
   const [saving, start] = useTransition();
   const coverInput = useRef<HTMLInputElement>(null);
+  const logoInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
 
   const persist = (next: CenterPhotos) => {
@@ -35,13 +36,13 @@ export function PhotosManager({ slug, name, initial, uploadsEnabled }: { slug: s
 
   const upload = (file: File) => uploadPhoto(slug, file, name);
 
-  const onFiles = async (files: FileList | null, target: "cover" | "gallery") => {
+  const onFiles = async (files: FileList | null, target: "logo" | "cover" | "gallery") => {
     if (!files?.length) return;
     setError(null);
     setBusy(target);
     try {
-      if (target === "cover") {
-        persist({ ...photos, cover: await upload(files[0]) });
+      if (target === "logo" || target === "cover") {
+        persist({ ...photos, [target]: await upload(files[0]) });
       } else {
         const room = GALLERY_MAX - photos.gallery.length;
         const list = [...files].slice(0, room);
@@ -55,11 +56,17 @@ export function PhotosManager({ slug, name, initial, uploadsEnabled }: { slug: s
     } finally {
       setBusy(null);
       if (coverInput.current) coverInput.current.value = "";
+      if (logoInput.current) logoInput.current.value = "";
       if (galleryInput.current) galleryInput.current.value = "";
     }
   };
 
   const disabled = !uploadsEnabled || !!busy || saving;
+  const move = (i: number, d: -1 | 1) => {
+    const g = [...photos.gallery];
+    [g[i], g[i + d]] = [g[i + d], g[i]];
+    persist({ ...photos, gallery: g });
+  };
 
   return (
     <section className="glass rounded-2xl p-5 md:p-6">
@@ -76,6 +83,28 @@ export function PhotosManager({ slug, name, initial, uploadsEnabled }: { slug: s
           L&apos;envoi de photos sera disponible dès que le stockage d&apos;images (Cloudinary) sera configuré sur la plateforme.
         </p>
       )}
+
+      <h3 className="mt-6 mb-2 text-xs font-semibold uppercase tracking-widest text-jasmine-50/50">Logo</h3>
+      <div className="flex items-center gap-4">
+        <button type="button" disabled={disabled} onClick={() => logoInput.current?.click()} aria-label={photos.logo ? "Remplacer le logo" : "Ajouter un logo"}
+          className="relative grid size-20 shrink-0 place-items-center overflow-hidden rounded-full border border-dashed border-white/20 bg-white/[0.03] text-jasmine-50/60 transition hover:border-gold-400/50 disabled:cursor-not-allowed">
+          {photos.logo ? <Image src={photos.logo.url} alt={`Logo ${name}`} fill sizes="80px" className="object-cover" /> : busy === "logo" ? <Loader2 className="size-5 animate-spin" /> : <ImagePlus className="size-5" />}
+        </button>
+        <div className="flex flex-wrap items-center gap-2 text-sm text-jasmine-50/55">
+          <p className="w-full">Affiché en rond sur votre page, votre mur et vos réponses aux commentaires. Format carré conseillé.</p>
+          {photos.logo && (
+            <>
+              <Button type="button" size="sm" variant="glass" disabled={disabled} onClick={() => logoInput.current?.click()}>
+                {busy === "logo" ? <Loader2 className="size-4 animate-spin" /> : <ImagePlus className="size-4" />} Remplacer
+              </Button>
+              <Button type="button" size="sm" variant="glass" disabled={disabled} onClick={() => persist({ ...photos, logo: undefined })} aria-label="Retirer le logo">
+                <Trash2 className="size-4" />
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+      <input ref={logoInput} type="file" accept={ACCEPT} hidden onChange={(e) => onFiles(e.target.files, "logo")} />
 
       <h3 className="mt-6 mb-2 text-xs font-semibold uppercase tracking-widest text-jasmine-50/50">Couverture</h3>
       <div className="relative aspect-[16/7] overflow-hidden rounded-2xl border border-white/10 bg-white/[0.03]">
@@ -108,9 +137,23 @@ export function PhotosManager({ slug, name, initial, uploadsEnabled }: { slug: s
         {photos.gallery.map((p, i) => (
           <li key={p.url} className="group relative aspect-square overflow-hidden rounded-xl border border-white/10">
             <Image src={p.url} alt={p.alt ?? `${name}, photo ${i + 1}`} fill sizes="(min-width: 640px) 25vw, 33vw" className="object-cover" />
+            <div className="absolute inset-x-1 top-1 flex justify-between">
+              {i > 0 ? (
+                <button type="button" disabled={disabled} title="Déplacer avant" aria-label={`Déplacer la photo ${i + 1} vers la gauche`} onClick={() => move(i, -1)}
+                  className="grid size-9 place-items-center rounded-lg bg-black/60 text-[#fff] backdrop-blur disabled:opacity-50">
+                  <ChevronLeft className="size-4" />
+                </button>
+              ) : <span />}
+              {i < photos.gallery.length - 1 && (
+                <button type="button" disabled={disabled} title="Déplacer après" aria-label={`Déplacer la photo ${i + 1} vers la droite`} onClick={() => move(i, 1)}
+                  className="grid size-9 place-items-center rounded-lg bg-black/60 text-[#fff] backdrop-blur disabled:opacity-50">
+                  <ChevronRight className="size-4" />
+                </button>
+              )}
+            </div>
             <div className="absolute inset-x-1 bottom-1 flex justify-end gap-1">
               <button type="button" disabled={disabled} title="Utiliser comme couverture" aria-label={`Utiliser la photo ${i + 1} comme couverture`}
-                onClick={() => persist({ cover: p, gallery: photos.gallery })}
+                onClick={() => persist({ ...photos, cover: p })}
                 className="grid size-9 place-items-center rounded-lg bg-black/60 text-[#fff] backdrop-blur disabled:opacity-50">
                 <Star className="size-4" />
               </button>

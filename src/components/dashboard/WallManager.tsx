@@ -4,8 +4,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
-import { ExternalLink, Eye, EyeOff, ImagePlus, Loader2, MessageCircle, Pin, PinOff, Send, Sparkles, Trash2, X } from "lucide-react";
-import { createPostAction, deletePostAction, updatePostAction } from "@/lib/dashboard/actions";
+import { ChevronLeft, ChevronRight, ExternalLink, Eye, EyeOff, ImagePlus, Loader2, MessageCircle, Pencil, Pin, PinOff, Save, Send, Sparkles, Trash2, X } from "lucide-react";
+import { createPostAction, deletePostAction, discardUploadsAction, editPostAction, updatePostAction } from "@/lib/dashboard/actions";
 import type { Photo } from "@/lib/dashboard/types";
 import { timeAgo, totalReactions } from "@/lib/wall/logic";
 import { POST_KIND_KEYS, POST_KINDS, POST_PHOTOS_MAX, POST_TEXT_MAX, REACTIONS, type PostKind, type PostView } from "@/lib/wall/types";
@@ -41,8 +41,30 @@ export function WallManager({ slug, name, stats, posts, services, staff, uploads
   const [uploading, setUploading] = useState(false);
   const [done, setDone] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLElement>(null);
+  /** Post being edited, and the photos it had (uploads beyond these are new). */
+  const [editing, setEditing] = useState<{ id: string; original: string[] } | null>(null);
 
-  const reset = () => { setText(""); setPhotos([]); setServiceId(""); setEmployeeId(""); setUntil(""); };
+  const reset = () => { setKind("work"); setText(""); setPhotos([]); setServiceId(""); setEmployeeId(""); setDiscount("20"); setUntil(""); setEditing(null); };
+
+  /** Photos uploaded in this session but not kept: delete them from Cloudinary. */
+  const discard = (urls: string[]) => {
+    const fresh = urls.filter((u) => !editing?.original.includes(u));
+    if (fresh.length) void discardUploadsAction(slug, fresh);
+  };
+
+  const startEdit = (p: PostView) => {
+    if (editing || photos.length) discard(photos.map((x) => x.url));
+    setKind(p.kind); setText(p.text); setPhotos(p.photos); setServiceId(p.service?.id ?? ""); setEmployeeId(p.staffId ?? "");
+    setDiscount(String(p.promo?.discountPercent ?? 20)); setUntil(p.promo?.until ?? "");
+    setEditing({ id: p.id, original: p.photos.map((x) => x.url) });
+    setError(null); setDone(null);
+    composerRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const cancelEdit = () => { discard(photos.map((x) => x.url)); reset(); };
+
+  const movePhoto = (i: number, d: -1 | 1) => setPhotos((ps) => { const g = [...ps]; [g[i], g[i + d]] = [g[i + d], g[i]]; return g; });
 
   const onFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -66,13 +88,22 @@ export function WallManager({ slug, name, stats, posts, services, staff, uploads
     setError(null);
     setDone(null);
     start(async () => {
-      const r = await createPostAction(slug, {
+      const input = {
         kind, text, photos, serviceId: serviceId || undefined, employeeId: employeeId || undefined,
         promo: kind === "promo" ? { discountPercent: Number(discount), until: until || undefined } : undefined,
-      });
-      if (!r.ok) return setError(r.error);
-      reset();
-      setDone(r.data?.id ?? null);
+      };
+      if (editing) {
+        const r = await editPostAction(slug, editing.id, input);
+        if (!r.ok) return setError(r.error);
+        const id = editing.id;
+        reset();
+        setDone(id);
+      } else {
+        const r = await createPostAction(slug, input);
+        if (!r.ok) return setError(r.error);
+        reset();
+        setDone(r.data?.id ?? null);
+      }
       router.refresh();
     });
   };
@@ -113,8 +144,11 @@ export function WallManager({ slug, name, stats, posts, services, staff, uploads
       </section>
 
       {/* Composer */}
-      <section className="glass rounded-2xl p-5 md:p-6">
-        <h2 className="font-display text-2xl font-semibold">Nouvelle publication</h2>
+      <section ref={composerRef} className={cn("glass scroll-mt-6 rounded-2xl p-5 md:p-6", editing && "border-gold-400/50")}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-2xl font-semibold">{editing ? "Modifier la publication" : "Nouvelle publication"}</h2>
+          {editing && <Button type="button" size="sm" variant="ghost" onClick={cancelEdit}><X className="size-4" /> Annuler</Button>}
+        </div>
         <div role="radiogroup" aria-label="Type de publication" className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {POST_KIND_KEYS.map((k) => (
             <button key={k} type="button" role="radio" aria-checked={kind === k} onClick={() => setKind(k)}
@@ -139,8 +173,12 @@ export function WallManager({ slug, name, stats, posts, services, staff, uploads
                 <div key={p.url} className="relative size-24 overflow-hidden rounded-xl border border-white/10">
                   <Image src={p.url} alt={`Photo ${i + 1}`} fill sizes="96px" className="object-cover" />
                   {kind === "before_after" && i < 2 && <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 text-[11px] text-[#fff]">{i ? "Après" : "Avant"}</span>}
-                  <button type="button" onClick={() => setPhotos((x) => x.filter((y) => y.url !== p.url))} aria-label={`Retirer la photo ${i + 1}`}
+                  <button type="button" onClick={() => { setPhotos((x) => x.filter((y) => y.url !== p.url)); discard([p.url]); }} aria-label={`Retirer la photo ${i + 1}`}
                     className="absolute top-1 right-1 grid size-7 place-items-center rounded-full bg-black/60 text-[#fff]"><X className="size-4" /></button>
+                  <div className="absolute right-1 bottom-1 flex gap-0.5">
+                    {i > 0 && <button type="button" onClick={() => movePhoto(i, -1)} aria-label={`Déplacer la photo ${i + 1} avant`} className="grid size-7 place-items-center rounded-full bg-black/60 text-[#fff]"><ChevronLeft className="size-4" /></button>}
+                    {i < photos.length - 1 && <button type="button" onClick={() => movePhoto(i, 1)} aria-label={`Déplacer la photo ${i + 1} après`} className="grid size-7 place-items-center rounded-full bg-black/60 text-[#fff]"><ChevronRight className="size-4" /></button>}
+                  </div>
                 </div>
               ))}
               {photos.length < POST_PHOTOS_MAX && (
@@ -180,12 +218,12 @@ export function WallManager({ slug, name, stats, posts, services, staff, uploads
           {error && <FormError message={error} />}
           {done && (
             <p role="status" className="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3.5 py-2.5 text-sm text-emerald-300">
-              Publié ✓ <Link href={`/center/${slug}#post-${done}`} target="_blank" className="font-semibold underline underline-offset-4">Voir la publication</Link>
+              {editing === null && "Enregistré ✓"} <Link href={`/center/${slug}#post-${done}`} target="_blank" className="font-semibold underline underline-offset-4">Voir la publication</Link>
             </p>
           )}
           <div className="flex justify-end">
             <Button type="button" onClick={publish} disabled={pending || uploading || (!text.trim() && !photos.length)}>
-              {pending ? <Loader2 className="size-4 animate-spin" /> : <Send className="size-4" />} Publier
+              {pending ? <Loader2 className="size-4 animate-spin" /> : editing ? <Save className="size-4" /> : <Send className="size-4" />} {editing ? "Enregistrer les modifications" : "Publier"}
             </Button>
           </div>
         </div>
@@ -219,6 +257,9 @@ export function WallManager({ slug, name, stats, posts, services, staff, uploads
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-wrap gap-1.5">
+                  <Button size="sm" variant="glass" disabled={pending} onClick={() => startEdit(p)} aria-label="Modifier le texte et les photos" title="Modifier le texte et les photos">
+                    <Pencil className="size-4" />
+                  </Button>
                   <Button size="sm" variant="glass" disabled={pending} onClick={() => act(p.id, () => updatePostAction(slug, p.id, { pinned: !p.pinned }))}
                     aria-label={p.pinned ? "Désépingler" : "Épingler en haut du mur"} title={p.pinned ? "Désépingler" : "Épingler en haut du mur"}>
                     {p.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}

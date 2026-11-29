@@ -188,7 +188,7 @@ export function demoPublicView(c: CenterView): CenterView {
     photos: structuredClone(s.photos),
     services: active.map((x) => ({ id: x.id, category: x.category, name: x.name, durationMin: x.durationMin, priceMillimes: x.priceMillimes, popular: popular.has(x.id) })),
     priceFromMillimes: active.length ? Math.min(...active.map((x) => x.priceMillimes)) : 0,
-    team: s.staff.filter((x) => x.isBookable).map((x) => ({ id: x.id, name: x.name, title: x.title })),
+    team: s.staff.filter((x) => x.isBookable).map((x) => ({ id: x.id, name: x.name, title: x.title, avatarUrl: x.avatarUrl })),
     rating: stats.average,
     reviewCount: stats.count,
     reviews: s.reviews.filter((r) => r.status !== "hidden").slice(0, 6).map((r) => ({

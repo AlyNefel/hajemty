@@ -3,6 +3,7 @@ import { STAFF_LIMIT } from "@/lib/plans";
 import { can } from "@/lib/rbac";
 import { dashboardActor, getDashCenter, listServices, listStaff, staffRatings } from "@/lib/dashboard/repo";
 import { StaffManager } from "@/components/dashboard/StaffManager";
+import { cloudinaryConfig } from "@/lib/media";
 
 export default async function StaffPage({ params }: { params: Promise<{ center: string }> }) {
   const { center: slug } = await params;
@@ -20,6 +21,7 @@ export default async function StaffPage({ params }: { params: Promise<{ center: 
       limit={Number.isFinite(limit) ? limit : null}
       centerHours={center.openingHours}
       ratings={ratings}
+      uploadsEnabled={!!cloudinaryConfig()}
     />
   );
 }

@@ -263,10 +263,11 @@ async function hydrate(doc: CenterLean): Promise<CenterView> {
     plan: doc.plan ?? "FREE", palette: [doc.theme?.tokens?.colors?.surface ?? "#140d1c", doc.theme?.tokens?.colors?.primary ?? "#e5c07b"],
     openingHours: (doc.openingHours ?? []) as CenterView["openingHours"],
     services: services.map((x) => ({ id: String(x._id), category: x.categoryKey, name: x.name?.fr ?? "", durationMin: x.durationMin, priceMillimes: x.priceMillimes })),
-    team: team.map((e) => ({ id: String(e._id), name: e.displayName, title: e.title ?? "" })),
+    team: team.map((e) => ({ id: String(e._id), name: e.displayName, title: e.title ?? "", avatarUrl: e.avatarUrl ?? undefined })),
     reviews: [],
     theme: doc.theme ?? defaultTheme(),
     photos: {
+      logo: photo(doc.media?.logo),
       cover: photo(doc.media?.cover),
       gallery: (doc.media?.gallery ?? []).map(photo).filter((p): p is Photo => !!p),
     },

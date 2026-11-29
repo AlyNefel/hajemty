@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
-import { Pencil, Plus } from "lucide-react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState, useTransition } from "react";
+import { Camera, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import type { DayHours } from "@/lib/booking/availability";
-import { saveStaffAction } from "@/lib/dashboard/actions";
+import { saveStaffAction, saveStaffPhotoAction } from "@/lib/dashboard/actions";
 import { fmtMinutes, WEEK_ORDER, WEEKDAYS_FR } from "@/lib/dashboard/dates";
 import type { DashService, DashStaff } from "@/lib/dashboard/types";
 import type { Plan } from "@/lib/plans";
@@ -13,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Field, FormError, Input, Switch } from "@/components/ui/field";
 import { fromRows, HoursEditor, toRows, type WeekRows } from "./HoursEditor";
+import { UPLOAD_ACCEPT, uploadPhoto } from "./upload";
 
 const COLORS = ["#e5c07b", "#d97a86", "#7cc6c2", "#a78bfa", "#f4a261", "#8bc0c9", "#9ccc65", "#f06292"];
 type Editing = DashStaff | "new" | null;
@@ -26,9 +29,9 @@ function hoursSummary(wh: DayHours[]) {
   return same ? `${names} · ${fmtMinutes(first.open)}–${fmtMinutes(first.close)}` : `${days.length} jours / semaine`;
 }
 
-export function StaffManager({ slug, staff, services, plan, limit, centerHours, ratings = {} }: {
+export function StaffManager({ slug, staff, services, plan, limit, centerHours, ratings = {}, uploadsEnabled = false }: {
   slug: string; staff: DashStaff[]; services: DashService[]; plan: Plan; limit: number | null; centerHours: DayHours[];
-  ratings?: Record<string, { average: number; count: number }>;
+  ratings?: Record<string, { average: number; count: number }>; uploadsEnabled?: boolean;
 }) {
   const [editing, setEditing] = useState<Editing>(null);
   const atLimit = limit != null && staff.length >= limit;
@@ -56,7 +59,7 @@ export function StaffManager({ slug, staff, services, plan, limit, centerHours, 
         {staff.map((e) => (
           <li key={e.id} className={cn("glass flex flex-col rounded-2xl p-5", !e.isBookable && "opacity-60")}>
             <div className="flex items-start gap-3">
-              <span className="grid size-12 shrink-0 place-items-center rounded-full font-display text-xl font-bold text-noir-950" style={{ background: e.color }}>{e.name[0]}</span>
+              <StaffPhoto slug={slug} staff={e} enabled={uploadsEnabled} />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-lg font-semibold">{e.name}</p>
                 <p className="truncate text-sm text-jasmine-50/50">{e.title || "—"}</p>
@@ -167,5 +170,57 @@ function StaffDialog({ slug, editing, services, centerHours, onClose }: {
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Portrait: tap to add or replace (uploaded to Cloudinary), small button to remove. */
+function StaffPhoto({ slug, staff, enabled }: { slug: string; staff: DashStaff; enabled: boolean }) {
+  const router = useRouter();
+  const input = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (file: File | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const photo = file ? await uploadPhoto(slug, file, `${staff.name}, ${staff.title}`) : null;
+      const r = await saveStaffPhotoAction(slug, staff.id, photo);
+      if (!r.ok) throw new Error(r.error);
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Envoi impossible");
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  };
+
+  return (
+    <div className="relative shrink-0">
+      <button type="button" disabled={!enabled || busy} onClick={() => input.current?.click()}
+        title={enabled ? (staff.avatarUrl ? "Changer la photo" : "Ajouter une photo") : "Envoi de photos non configuré"}
+        aria-label={staff.avatarUrl ? `Changer la photo de ${staff.name}` : `Ajouter une photo de ${staff.name}`}
+        className="group relative grid size-12 place-items-center overflow-hidden rounded-full font-display text-xl font-bold text-noir-950 disabled:cursor-default"
+        style={{ background: staff.color }}>
+        {staff.avatarUrl ? <Image src={staff.avatarUrl} alt="" fill sizes="48px" className="object-cover" /> : staff.name[0]}
+        {enabled && (
+          <span className={cn("absolute inset-0 grid place-items-center bg-black/55 text-[#fff] transition", busy ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100")}>
+            {busy ? <Loader2 className="size-4 animate-spin" /> : <Camera className="size-4" />}
+          </span>
+        )}
+      </button>
+      {enabled && staff.avatarUrl && !busy && (
+        <button type="button" onClick={() => save(null)} aria-label={`Retirer la photo de ${staff.name}`} title="Retirer la photo"
+          className="absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full border border-white/20 bg-noir-900 text-jasmine-50/80 hover:text-rose-300">
+          <Trash2 className="size-3" />
+        </button>
+      )}
+      {enabled && !staff.avatarUrl && !busy && (
+        <span aria-hidden className="pointer-events-none absolute -right-1 -bottom-1 grid size-6 place-items-center rounded-full border border-white/20 bg-noir-900 text-jasmine-50/80"><Camera className="size-3" /></span>
+      )}
+      <input ref={input} type="file" accept={UPLOAD_ACCEPT} hidden onChange={(e) => e.target.files?.[0] && save(e.target.files[0])} />
+      {error && <p role="alert" className="absolute top-full left-0 z-10 mt-2 w-56 rounded-lg border border-rose-400/30 bg-noir-900 p-2 text-xs text-rose-300">{error}</p>}
+    </div>
   );
 }

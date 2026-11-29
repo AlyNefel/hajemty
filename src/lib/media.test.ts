@@ -25,3 +25,29 @@ test("only our own folder on our own Cloudinary account is accepted", () => {
   assert.ok(!isOwnUpload("not a url", folder, cfg));
   assert.ok(!isOwnUpload("https://res.cloudinary.com/hajemti/image/upload/v1/hajemti/centers/c1/a.jpg", folder, null), "uploads disabled");
 });
+
+test("public_id from a Cloudinary URL", async () => {
+  const { publicIdFromUrl } = await import("./media-core.ts");
+  assert.equal(publicIdFromUrl("https://res.cloudinary.com/demo/image/upload/v1712/hajemti/centers/c1/abc.jpg"), "hajemti/centers/c1/abc");
+  assert.equal(publicIdFromUrl("https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,w_640/v1712/hajemti/centers/c1/abc.webp"), "hajemti/centers/c1/abc");
+  assert.equal(publicIdFromUrl("https://res.cloudinary.com/demo/image/upload/hajemti/centers/c1/no-version.png"), "hajemti/centers/c1/no-version");
+  assert.equal(publicIdFromUrl("https://example.com/image/upload/v1/a.jpg"), null);
+  assert.equal(publicIdFromUrl("not a url"), null);
+});
+
+test("removed URLs: only what is no longer referenced", async () => {
+  const { removedUrls } = await import("./media-core.ts");
+  assert.deepEqual(removedUrls(["a", "b", "c", undefined], ["b", undefined, "d"]), ["a", "c"]);
+  assert.deepEqual(removedUrls(["a", "a"], []), ["a"]);
+  assert.deepEqual(removedUrls(["a"], ["a"]), [], "a gallery photo reused as cover is kept");
+});
+
+test("image loader: Cloudinary resizes, others untouched", async () => {
+  const { default: loader } = await import("./image-loader.ts");
+  assert.equal(
+    loader({ src: "https://res.cloudinary.com/demo/image/upload/v17/hajemti/centers/c1/a.jpg", width: 640 }),
+    "https://res.cloudinary.com/demo/image/upload/f_auto,q_auto,c_limit,w_640/v17/hajemti/centers/c1/a.jpg",
+  );
+  assert.equal(loader({ src: "https://res.cloudinary.com/demo/image/upload/a.jpg", width: 96, quality: 60 }), "https://res.cloudinary.com/demo/image/upload/f_auto,q_60,c_limit,w_96/a.jpg");
+  assert.equal(loader({ src: "https://images.unsplash.com/photo-1?ixid=x", width: 300 }), "https://images.unsplash.com/photo-1?ixid=x&w=300&auto=format&q=75");
+});

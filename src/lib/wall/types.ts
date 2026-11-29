@@ -42,6 +42,7 @@ export type PostView = {
   service?: { id: string; name: string; priceMillimes: number; durationMin: number };
   /** "Réalisé par …" */
   staffName?: string;
+  staffId?: string;
   promo?: { discountPercent: number; until?: string };
   pinned: boolean;
   hidden: boolean;

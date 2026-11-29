@@ -142,6 +142,7 @@ function demoPostView(p: DemoPost, viewer: Viewer, includeHidden: boolean): Post
     id: p.id, kind: p.kind, text: p.text, photos: p.photos, pinned: p.pinned, hidden: p.hidden, createdAt: p.createdAt,
     service: service && { id: service.id, name: service.name, priceMillimes: service.priceMillimes, durationMin: service.durationMin },
     staffName: p.employeeId ? s.staff.find((x) => x.id === p.employeeId)?.name : undefined,
+    staffId: p.employeeId,
     promo: p.promo, reactions: { ...p.reactions }, commentCount: p.comments.filter((c) => !c.hidden).length,
     myReaction: viewer ? p.reactedBy.get(viewer.id) ?? null : null,
     preview: [...visible].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, PREVIEW_COMMENTS).reverse().map((c) => demoCommentView(p.id, c, viewer)),
@@ -197,6 +198,7 @@ async function hydrateDocs(docs: PostDoc[], viewer: Viewer, includeHidden: boole
       photos: (d.photos ?? []).flatMap((p) => (p.url ? [{ url: p.url, publicId: p.publicId ?? undefined, w: p.w ?? undefined, h: p.h ?? undefined, alt: p.alt ?? undefined }] : [])),
       service: s && { id: String(s._id), name: s.name?.fr ?? "", priceMillimes: s.priceMillimes, durationMin: s.durationMin },
       staffName: d.employeeId ? emp.get(String(d.employeeId)) : undefined,
+      staffId: d.employeeId ? String(d.employeeId) : undefined,
       promo: d.promo?.discountPercent ? { discountPercent: d.promo.discountPercent, until: d.promo.until?.toISOString().slice(0, 10) } : undefined,
       reactions: countsOf(d.stats?.reactions), commentCount: Math.max(0, d.stats?.comments ?? 0),
       myReaction: my.get(String(d._id)) ?? null,
@@ -292,18 +294,43 @@ export async function updatePost(centerId: string, postId: string, patch: { pinn
   if (!r.matchedCount) throw notFound();
 }
 
-export async function deletePost(centerId: string, postId: string) {
+/** Deletes a post with its reactions and comments. Returns its photo URLs (to delete from Cloudinary). */
+export async function deletePost(centerId: string, postId: string): Promise<string[]> {
   if (!hasDatabase()) {
     const w = demoWall(centerId);
     const i = w.findIndex((p) => p.id === postId);
     if (i < 0) throw notFound();
-    w.splice(i, 1);
-    return;
+    const [gone] = w.splice(i, 1);
+    return gone.photos.map((x) => x.url);
   }
   await connectDB();
-  const r = await Post.deleteOne({ _id: oid(postId), centerId: oid(centerId) });
-  if (!r.deletedCount) throw notFound();
+  const doc = await Post.findOneAndDelete({ _id: oid(postId), centerId: oid(centerId) }).lean<PostDoc>();
+  if (!doc) throw notFound();
   await Promise.all([PostReaction.deleteMany({ postId: oid(postId) }), PostComment.deleteMany({ postId: oid(postId) })]);
+  return (doc.photos ?? []).flatMap((x) => (x.url ? [x.url] : []));
+}
+
+/**
+ * Edits a published post's content (type, text, photos, service, staff, offer). Reactions and
+ * comments are kept. Returns the photo URLs the edit removed (to delete from Cloudinary).
+ */
+export async function editPost(centerId: string, postId: string, input: NewPost): Promise<string[]> {
+  if (!hasDatabase()) {
+    const p = demoFind(postId);
+    if (p.centerId !== centerId) throw notFound();
+    const before = p.photos.map((x) => x.url);
+    Object.assign(p, { kind: input.kind, text: input.text, photos: input.photos, serviceId: input.serviceId, employeeId: input.employeeId, promo: input.promo });
+    return before.filter((u) => !input.photos.some((x) => x.url === u));
+  }
+  await connectDB();
+  const set = {
+    kind: input.kind, text: input.text, photos: input.photos,
+    serviceId: input.serviceId ? oid(input.serviceId) : null, employeeId: input.employeeId ? oid(input.employeeId) : null,
+    promo: input.promo ? { discountPercent: input.promo.discountPercent, until: input.promo.until ? new Date(input.promo.until) : undefined } : null,
+  };
+  const prev = await Post.findOneAndUpdate({ _id: oid(postId), centerId: oid(centerId) }, { $set: set }, { new: false }).lean<PostDoc>();
+  if (!prev) throw notFound();
+  return (prev.photos ?? []).flatMap((x) => (x.url && !input.photos.some((y) => y.url === x.url) ? [x.url] : []));
 }
 
 /** Sets (or clears, with null) the viewer's reaction. Returns the new counts. */

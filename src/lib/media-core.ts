@@ -28,3 +28,34 @@ export function isOwnUpload(url: string, folder: string, cfg: CloudinaryConfig |
     return false;
   }
 }
+
+/**
+ * Cloudinary public_id from a delivery URL: the path after /image/upload/, without transformations,
+ * the version segment (v123…) and the file extension. Null for anything that is not a Cloudinary upload.
+ *   https://res.cloudinary.com/demo/image/upload/v17/hajemti/centers/c1/abc.jpg → hajemti/centers/c1/abc
+ */
+export function publicIdFromUrl(url: string): string | null {
+  let path: string;
+  try {
+    const u = new URL(url);
+    if (u.hostname !== "res.cloudinary.com") return null;
+    path = decodeURIComponent(u.pathname);
+  } catch {
+    return null;
+  }
+  const i = path.indexOf("/image/upload/");
+  if (i < 0) return null;
+  const parts = path.slice(i + "/image/upload/".length).split("/").filter(Boolean);
+  // Drop leading transformation segments (they contain "_" groups separated by commas, e.g. "f_auto,q_auto").
+  while (parts.length > 1 && /^[a-z]{1,3}_[^/]*$/.test(parts[0]) && !/^v\d+$/.test(parts[0])) parts.shift();
+  if (parts.length > 1 && /^v\d+$/.test(parts[0])) parts.shift();
+  if (!parts.length) return null;
+  parts[parts.length - 1] = parts[parts.length - 1].replace(/\.[a-z0-9]{2,5}$/i, "");
+  return parts.join("/") || null;
+}
+
+/** URLs present before but no longer referenced (the images to delete from Cloudinary). */
+export const removedUrls = (before: (string | undefined)[], after: (string | undefined)[]) => {
+  const keep = new Set(after.filter(Boolean));
+  return [...new Set(before.filter((u): u is string => !!u && !keep.has(u)))];
+};

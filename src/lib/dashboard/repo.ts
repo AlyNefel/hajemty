@@ -112,13 +112,30 @@ export async function listStaff(centerId: string): Promise<DashStaff[]> {
   return docs.map((e) => ({
     id: String(e._id), name: e.displayName, title: e.title ?? "", color: e.color ?? "#e5c07b",
     serviceIds: (e.serviceIds ?? []).map(String), workingHours: (e.workingHours ?? []) as DashStaff["workingHours"], isBookable: e.isBookable ?? true,
+    avatarUrl: e.avatarUrl ?? undefined,
   }));
+}
+
+/** Sets or clears a team member's portrait. Returns the previous URL (to delete it from Cloudinary). */
+export async function setStaffPhoto(centerId: string, staffId: string, url: string | null): Promise<string | undefined> {
+  if (isDemo()) {
+    const e = demoStore(centerId).staff.find((x) => x.id === staffId);
+    if (!e) throw new DashError("Collaborateur introuvable");
+    const old = e.avatarUrl;
+    e.avatarUrl = url ?? undefined;
+    return old;
+  }
+  await connectDB();
+  if (!Types.ObjectId.isValid(staffId)) throw new DashError("Collaborateur introuvable");
+  const prev = await Employee.findOneAndUpdate({ _id: staffId, centerId }, url ? { $set: { avatarUrl: url } } : { $unset: { avatarUrl: 1 } }, { new: false }).lean<{ avatarUrl?: string }>();
+  if (!prev) throw new DashError("Collaborateur introuvable");
+  return prev.avatarUrl ?? undefined;
 }
 
 /* ------------------------------------------------------------------ writes */
 
 export type ServiceInput = Omit<DashService, "id" | "sortOrder"> & { id?: string };
-export type StaffInput = Omit<DashStaff, "id"> & { id?: string };
+export type StaffInput = Omit<DashStaff, "id" | "avatarUrl"> & { id?: string };
 
 export async function saveService(centerId: string, input: ServiceInput): Promise<string> {
   if (isDemo()) {
@@ -347,7 +364,7 @@ export async function getPhotos(centerId: string): Promise<CenterPhotos> {
   await connectDB();
   const c = await Center.findById(centerId, { media: 1 }).lean();
   if (!c) throw new DashError("Établissement introuvable");
-  return { cover: photoFromMedia(c.media?.cover), gallery: (c.media?.gallery ?? []).map(photoFromMedia).filter((p): p is Photo => !!p) };
+  return { logo: photoFromMedia(c.media?.logo), cover: photoFromMedia(c.media?.cover), gallery: (c.media?.gallery ?? []).map(photoFromMedia).filter((p): p is Photo => !!p) };
 }
 
 export async function savePhotos(centerId: string, p: CenterPhotos) {
@@ -357,7 +374,7 @@ export async function savePhotos(centerId: string, p: CenterPhotos) {
   }
   await connectDB();
   await Center.updateOne({ _id: centerId }, {
-    $set: { "media.cover": p.cover ? toMedia(p.cover) : null, "media.gallery": p.gallery.map(toMedia) },
+    $set: { "media.logo": p.logo ? toMedia(p.logo) : null, "media.cover": p.cover ? toMedia(p.cover) : null, "media.gallery": p.gallery.map(toMedia) },
   });
 }
 

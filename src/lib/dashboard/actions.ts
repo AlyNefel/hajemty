@@ -5,12 +5,12 @@ import { z } from "zod";
 import { ACTION_LABEL, BOOKING_STATUSES } from "@/lib/booking/status";
 import { authorize, ForbiddenError, type Actor, type CenterPermission } from "@/lib/rbac";
 import {
-  audit, createStaffBooking, dashboardActor, DashError, deleteService, getBookingEmployee, getDashCenter, listServices, listStaff,
+  audit, createStaffBooking, dashboardActor, DashError, deleteService, getBookingEmployee, getDashCenter, getPhotos, listServices, listStaff, setStaffPhoto,
   savePhotos, saveService, saveSettings, saveStaff, setBookingStatus,
 } from "./repo";
-import { isOwnUpload, uploadTicket } from "@/lib/media";
+import { destroyImages, isOwnUpload, removedUrls, uploadTicket } from "@/lib/media";
 import { cleanText, WallInputError } from "@/lib/wall/logic";
-import { createPost, deletePost, updatePost, WallError } from "@/lib/wall/repo";
+import { createPost, deletePost, editPost, listFeed, updatePost, WallError, type NewPost } from "@/lib/wall/repo";
 import { POST_PHOTOS_MAX, POST_TEXT_MAX } from "@/lib/wall/types";
 import { replyToReview, ReviewError, setReviewFlag } from "@/lib/reviews/repo";
 import { GALLERY_MAX, type ActionResult, type DashCenter } from "./types";
@@ -226,18 +226,36 @@ const PhotoSchema = z.object({
   w: z.number().int().positive().max(20000).optional(),
   h: z.number().int().positive().max(20000).optional(),
 });
-const PhotosSchema = z.object({ cover: PhotoSchema.optional(), gallery: z.array(PhotoSchema).max(GALLERY_MAX, `${GALLERY_MAX} photos maximum`) });
+const PhotosSchema = z.object({ logo: PhotoSchema.optional(), cover: PhotoSchema.optional(), gallery: z.array(PhotoSchema).max(GALLERY_MAX, `${GALLERY_MAX} photos maximum`) });
 
 export async function savePhotosAction(centerSlug: string, input: z.input<typeof PhotosSchema>) {
   return run(async () => {
     const { actor, center } = await guard(slug.parse(centerSlug), "center.update");
     const data = PhotosSchema.parse(input);
     const folder = photoFolder(center.id);
-    if (![data.cover, ...data.gallery].every((p) => !p || isOwnUpload(p.url, folder))) throw new DashError("Photo refusée : elle doit être envoyée depuis votre espace pro.");
+    if (![data.logo, data.cover, ...data.gallery].every((p) => !p || isOwnUpload(p.url, folder))) throw new DashError("Photo refusée : elle doit être envoyée depuis votre espace pro.");
+    const before = await getPhotos(center.id);
     await savePhotos(center.id, data);
+    // Replaced or removed images are deleted from Cloudinary (unless still used elsewhere on the page).
+    const urls = (p: typeof before) => [p.logo?.url, p.cover?.url, ...p.gallery.map((x) => x.url)];
+    destroyImages(removedUrls(urls(before), urls(data)), folder);
     audit(actor, "center.photos", center.id, { type: "center", id: center.id });
     refresh(center.slug, true);
     revalidatePath("/", "layout");
+  });
+}
+
+/** Sets (or removes, with null) a team member's portrait; the previous one is deleted from Cloudinary. */
+export async function saveStaffPhotoAction(centerSlug: string, staffId: string, photo: z.input<typeof PhotoSchema> | null) {
+  return run(async () => {
+    const { actor, center } = await guard(slug.parse(centerSlug), "employee.manage");
+    const p = photo ? PhotoSchema.parse(photo) : null;
+    const folder = photoFolder(center.id);
+    if (p && !isOwnUpload(p.url, folder)) throw new DashError("Photo refusée : elle doit être envoyée depuis votre espace pro.");
+    const old = await setStaffPhoto(center.id, id.parse(staffId), p?.url ?? null);
+    if (old && old !== p?.url) destroyImages([old], folder);
+    audit(actor, "staff.photo", center.id, { type: "employee", id: staffId });
+    refresh(center.slug, true);
   });
 }
 
@@ -255,27 +273,54 @@ const PostSchema = z.object({
   }).optional(),
 });
 
+/** Deletes photos uploaded in the composer but dropped before publishing (or when an edit is cancelled). */
+export async function discardUploadsAction(centerSlug: string, urls: string[]) {
+  return run(async () => {
+    const { center } = await guard(slug.parse(centerSlug), "post.manage");
+    const list = z.array(z.string().url().max(500)).max(POST_PHOTOS_MAX * 2).parse(urls);
+    // Never delete an image still used by the center's page or one of its posts.
+    const [photos, feed] = await Promise.all([getPhotos(center.id), listFeed(center.id, null, { limit: 500, includeHidden: true })]);
+    const used = new Set([photos.logo?.url, photos.cover?.url, ...photos.gallery.map((x) => x.url), ...feed.posts.flatMap((p) => p.photos.map((x) => x.url))]);
+    destroyImages(list.filter((u) => !used.has(u)), photoFolder(center.id));
+  });
+}
+
+/** Shared checks for publishing and editing a post; returns the cleaned post content. */
+async function checkPost(center: DashCenter, input: z.input<typeof PostSchema>): Promise<NewPost> {
+  const data = PostSchema.parse(input);
+  const text = data.text.trim() ? cleanText(data.text, POST_TEXT_MAX, "Le texte") : "";
+  if (!text && !data.photos.length) throw new DashError("Ajoutez un texte ou au moins une photo.");
+  if (data.kind === "before_after" && data.photos.length === 1) throw new DashError("Avant / Après : ajoutez 2 photos, l'avant puis l'après.");
+  if (data.kind === "promo" && !data.promo) throw new DashError("Indiquez le pourcentage de remise de l'offre.");
+  if (!data.photos.every((p) => isOwnUpload(p.url, photoFolder(center.id)))) throw new DashError("Photo refusée : elle doit être envoyée depuis votre espace pro.");
+  const [services, staff] = await Promise.all([listServices(center.id), listStaff(center.id)]);
+  if (data.serviceId && !services.some((s) => s.id === data.serviceId && s.isActive)) throw new DashError("Prestation introuvable");
+  if (data.employeeId && !staff.some((s) => s.id === data.employeeId)) throw new DashError("Membre de l'équipe introuvable");
+  return {
+    kind: data.kind, text, photos: data.photos, serviceId: data.serviceId, employeeId: data.kind === "promo" || data.kind === "news" ? undefined : data.employeeId,
+    promo: data.kind === "promo" ? data.promo : undefined,
+  };
+}
+
 /** Publishes a post on the salon's wall. */
 export async function createPostAction(centerSlug: string, input: z.input<typeof PostSchema>) {
   return run(async () => {
     const { actor, center } = await guard(slug.parse(centerSlug), "post.manage");
-    const data = PostSchema.parse(input);
-    const text = data.text.trim() ? cleanText(data.text, POST_TEXT_MAX, "Le texte") : "";
-    if (!text && !data.photos.length) throw new DashError("Ajoutez un texte ou au moins une photo.");
-    if (data.kind === "before_after" && data.photos.length === 1) throw new DashError("Avant / Après : ajoutez 2 photos, l'avant puis l'après.");
-    if (data.kind === "promo" && !data.promo) throw new DashError("Indiquez le pourcentage de remise de l'offre.");
-    const folder = `hajemti/centers/${center.id}`;
-    if (!data.photos.every((p) => isOwnUpload(p.url, folder))) throw new DashError("Photo refusée : elle doit être envoyée depuis votre espace pro.");
-    const [services, staff] = await Promise.all([listServices(center.id), listStaff(center.id)]);
-    if (data.serviceId && !services.some((s) => s.id === data.serviceId && s.isActive)) throw new DashError("Prestation introuvable");
-    if (data.employeeId && !staff.some((s) => s.id === data.employeeId)) throw new DashError("Membre de l'équipe introuvable");
-    const post = await createPost(center.id, { id: actor.id }, {
-      kind: data.kind, text, photos: data.photos, serviceId: data.serviceId, employeeId: data.employeeId,
-      promo: data.kind === "promo" ? data.promo : undefined,
-    });
+    const post = await createPost(center.id, { id: actor.id }, await checkPost(center, input));
     audit(actor, "post.create", center.id, { type: "post", id: post.id });
     refresh(center.slug, true);
     return post;
+  });
+}
+
+/** Edits a published post; photos taken out of it are deleted from Cloudinary. */
+export async function editPostAction(centerSlug: string, postId: string, input: z.input<typeof PostSchema>) {
+  return run(async () => {
+    const { actor, center } = await guard(slug.parse(centerSlug), "post.manage");
+    const removed = await editPost(center.id, id.parse(postId), await checkPost(center, input));
+    destroyImages(removed, photoFolder(center.id));
+    audit(actor, "post.edit", center.id, { type: "post", id: postId });
+    refresh(center.slug, true);
   });
 }
 
@@ -292,7 +337,7 @@ export async function updatePostAction(centerSlug: string, postId: string, patch
 export async function deletePostAction(centerSlug: string, postId: string) {
   return run(async () => {
     const { actor, center } = await guard(slug.parse(centerSlug), "post.manage");
-    await deletePost(center.id, id.parse(postId));
+    destroyImages(await deletePost(center.id, id.parse(postId)), photoFolder(center.id));
     audit(actor, "post.delete", center.id, { type: "post", id: postId });
     refresh(center.slug, true);
   });
